@@ -336,10 +336,8 @@ begin
     select array_agg(id order by seat) into v_players from public.players where room_id=p_room_id;
     v_idx:=array_position(v_players,v_penalized)-1;
     if v_score>=3 then
-      delete from public.private_hands where player_id=any(v_players);
+      perform public.reset_room_game(p_room_id);
       delete from public.pending_transfers where room_id=p_room_id;
-      delete from public.room_decks where room_id=p_room_id;
-      update public.game_state set state=jsonb_build_object('status','playing','turn',0,'mistakes','{}'::jsonb,'pending',null,'drawn',null,'message', 'Alguém chegou a 3 erros! Nova partida: as cartas e pontuações foram reiniciadas.') ,updated_at=now() where room_id=p_room_id;
       return jsonb_build_object('ok',true,'revealed',v_truth,'restarted',true);
     end if;
     update public.game_state set state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(v_state,'{pending}','null'::jsonb),'{drawn}','null'::jsonb),'{turn}',to_jsonb(v_idx)),'{mistakes}',v_mistakes) || jsonb_build_object('message','O presente era '||v_truth||'. '||case when v_wrong then 'O blefe foi descoberto.' else 'O desafio falhou.' end||' O jogador penalizado joga agora.'),updated_at=now() where room_id=p_room_id;
@@ -354,3 +352,29 @@ revoke all on function public.resolve_transfer_v2(uuid,boolean) from public,anon
 grant execute on function public.draw_turn_card(uuid) to authenticated;
 grant execute on function public.pass_old_card(uuid,integer,text) to authenticated;
 grant execute on function public.resolve_transfer_v2(uuid,boolean) to authenticated;
+
+
+-- Reinício automático da sala quando alguém chega a 3 erros.
+create or replace function public.reset_room_game(p_room_id uuid)
+returns void language plpgsql security definer set search_path=public,pg_temp as $$
+declare v_players uuid[]; v_player uuid; v_deck jsonb; v_i integer:=0; v_card jsonb;
+begin
+  select array_agg(id order by seat) into v_players from public.players where room_id=p_room_id;
+  delete from public.private_hands where player_id=any(v_players);
+  delete from public.room_decks where room_id=p_room_id;
+  select jsonb_agg(jsonb_build_object('emoji',g.emoji,'name',g.name) order by random()) into v_deck
+  from (values
+    ('🧦','Meias'),('🕯️','Vela'),('🪴','Planta'),('🧸','Ursinho'),('🎸','Violão'),('🧁','Cupcake'),('🪞','Espelho'),('🧢','Boné'),
+    ('⌚','Relógio'),('📚','Livros'),('🦆','Patinho'),('🎲','Dado'),('🧤','Luvas'),('🍍','Abacaxi'),('🪇','Chocalho'),('🧩','Quebra-cabeça'),
+    ('🪁','Pipa'),('🧺','Cesta'),('🪭','Leque'),('🪄','Varinha'),('🧸','Boneca'),('🪙','Moeda'),('🧼','Sabonete'),('🪥','Escova'),
+    ('🎺','Trompete'),('🧯','Extintor'),('🪑','Cadeira'),('🧵','Novelo'),('🪆','Matriosca'),('🛎️','Campainha'),('🪅','Piñata'),('🧿','Amuleto')
+  ) g(emoji,name);
+  insert into public.room_decks(room_id,cards,next_index) values(p_room_id,v_deck,cardinality(v_players));
+  foreach v_player in array v_players loop
+    v_card:=(v_deck->v_i)||jsonb_build_object('direction',case when random()<0.5 then 'left' else 'right' end);
+    insert into public.private_hands(player_id,cards) values(v_player,jsonb_build_array(v_card));
+    v_i:=v_i+1;
+  end loop;
+  update public.game_state set state=jsonb_build_object('status','playing','turn',0,'mistakes','{}'::jsonb,'pending',null,'drawn',null,'message','Nova partida! Todos receberam um presente novo.'),updated_at=now() where room_id=p_room_id;
+end $$;
+revoke all on function public.reset_room_game(uuid) from public,anon;
