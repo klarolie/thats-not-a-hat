@@ -201,7 +201,12 @@
       await loadHand(); await refresh();
     });
   }
-  $("drawBtn").onclick=()=>action(async()=>{\n    const {error}=await sb.rpc("draw_turn_card",{p_room_id:room.id});\n    if(error) throw error;\n    await loadHand(); await refresh();\n  });\n  $("acceptBtn").onclick=()=>action(async()=>{
+  $("drawBtn").onclick=()=>action(async()=>{
+    const {error}=await sb.rpc("draw_turn_card",{p_room_id:room.id});
+    if(error) throw error;
+    await loadHand(); await refresh();
+  });
+  $("acceptBtn").onclick=()=>action(async()=>{
     const {error}=await sb.rpc("resolve_transfer_v2",{p_room_id:room.id,p_accept:true});
     if(error) throw error;
     await loadHand(); await refresh();
