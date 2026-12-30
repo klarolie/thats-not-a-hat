@@ -55,6 +55,7 @@
   <section class="panel hidden" id="game">
     <h2>Partida em andamento</h2>
     <div class="status" id="turnStatus"></div>
+    <div id="initialReveal" class="status hidden"></div>
     <div id="pendingArea" class="hidden">
       <p id="pendingText"></p><div class="gift" id="pendingGift">🎁</div>
       <div class="back" id="pendingBack">↻<small>VERSO DA CARTA</small></div>
@@ -121,6 +122,9 @@
     const current=players[state.turn||0];
     const pending=state.pending;
     say("turnStatus",pending?`Um presente está sendo oferecido a ${players.find(p=>p.id===pending.to)?.player_name||"alguém"}.`:`Vez de ${current?.player_name||"..."}.`);
+    const reveal=Array.isArray(state.initial_cards)?state.initial_cards:[];
+    show("initialReveal",reveal.length>0);
+    if(reveal.length) $("initialReveal").innerHTML="<strong>Cartas iniciais — todos podem ver:</strong><div class='players'>"+reveal.map(c=>`<div class="player">${escapeHtml(c.player_name)}: ${c.emoji} ${escapeHtml(c.name)}</div>`).join("")+"</div><small>As cartas serão viradas quando a primeira carta for comprada.</small>";
     show("pendingArea",!!pending && pending.to===me.id);
     show("myTurnArea",!pending && current?.id===me.id);
     const hasDrawn=state.drawn?.player===me.id;
@@ -144,7 +148,7 @@
     if(channel) sb.removeChannel(channel);
     channel=sb.channel("room-"+room.id)
       .on("postgres_changes",{event:"*",schema:"public",table:"players",filter:`room_id=eq.${room.id}`},()=>refresh().catch(err=>say("gameMessage",err.message)))
-      .on("postgres_changes",{event:"*",schema:"public",table:"game_state",filter:`room_id=eq.${room.id}`},()=>refresh().catch(err=>say("gameMessage",err.message)))
+      .on("postgres_changes",{event:"*",schema:"public",table:"game_state",filter:`room_id=eq.${room.id}`},async()=>{try{await loadHand();await refresh();}catch(err){say("gameMessage",err.message);}})
       .subscribe();
   };
   async function enterRoom(r,host){
@@ -192,13 +196,15 @@
   });
   $("startBtn").onclick=()=>action(async()=>{
     if(players.length<2) throw new Error("São necessários pelo menos 2 jogadores.");
-    await saveState({...state,status:"playing",turn:0,mistakes:{},pending:null,drawn:null,message:"Partida iniciada! O primeiro jogador deve comprar uma carta."});
+    const {error}=await sb.rpc("start_room_game",{p_room_id:room.id});
+    if(error) throw error;
+    await refresh();
   });
   async function passCard(index){
     await action(async()=>{
       const current=players[state.turn||0]; if(current?.id!==me.id||state.pending) return;
       const gift=hand[index]; if(!gift) return;
-      const direction=gift.direction||"right";
+      const direction=state.drawn?.direction||"right";
       const claim=prompt(`A carta aponta para ${direction==="left"?"a esquerda ←":"a direita →"}. Que presente você vai dizer que está passando?`,gift.name);
       if(!claim || !claim.trim()) return;
       const {error}=await sb.rpc("pass_old_card",{p_room_id:room.id,p_card_index:index,p_claim:claim.trim()});
