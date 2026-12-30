@@ -326,7 +326,7 @@ begin
     select cards into v_cards from public.private_hands where player_id=v_me for update;
     update public.private_hands set cards=coalesce(v_cards,'[]'::jsonb)||jsonb_build_array(v_t.card) where player_id=v_me;
     select seat into v_idx from public.players where id=v_me;
-    update public.game_state set state=jsonb_set(jsonb_set(jsonb_set(v_state,'{pending}','null'::jsonb),'{drawn}','null'::jsonb),'{turn}',to_jsonb(v_idx)) || jsonb_build_object('message','Presente aceito! Agora compre uma carta.'),updated_at=now() where room_id=p_room_id;
+    update public.game_state set state=jsonb_set(jsonb_set(jsonb_set(v_state,'{pending}','null'::jsonb),'{drawn}',jsonb_build_object('player',v_me,'emoji',v_t.card->>'emoji','name',v_t.card->>'name','direction',coalesce(v_t.card->>'direction',v_t.direction))),'{turn}',to_jsonb(v_idx)) || jsonb_build_object('message','Presente aceito! Passe a carta que você já tinha; fique com a recebida.'),updated_at=now() where room_id=p_room_id;
   else
     v_wrong:=lower(trim(v_t.claim))<>lower(trim(v_truth));
     v_penalized:=case when v_wrong then v_t.from_player else v_me end;
