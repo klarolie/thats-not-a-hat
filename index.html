@@ -1,1 +1,225 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>That's Not a Hat — sala de jogo</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#f7f1e8;background:#171923}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(circle at top,#30334b,#171923 60%);padding:28px 16px}
+    main{max-width:760px;margin:auto}.panel{background:#242738;border:1px solid #41465e;border-radius:18px;padding:22px;margin:14px 0;box-shadow:0 12px 32px #0003}
+    h1{font-size:clamp(28px,5vw,42px);margin:0 0 8px}h2{margin:0 0 12px;font-size:21px}
+    p{color:#c9cada;line-height:1.5}.muted{color:#a9adc1;font-size:13px}
+    input,button{font:inherit;border-radius:10px;padding:12px 14px;border:1px solid #555b76}
+    input{background:#171a27;color:white;width:100%;margin:7px 0 12px}
+    button{background:#e8b86d;color:#241b12;border:0;font-weight:750;cursor:pointer;margin:4px 4px 4px 0}
+    button.secondary{background:#454b65;color:#fff}button:disabled{opacity:.45;cursor:not-allowed}
+    .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:140px}
+    .hidden{display:none!important}.status{padding:10px 12px;border-radius:10px;background:#191d2b;color:#d9dbee;margin:10px 0}
+    .players{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .player{padding:12px;background:#191d2b;border:1px solid #3b4058;border-radius:12px}
+    .gift{font-size:34px;text-align:center;padding:18px;background:#343950;border-radius:14px;margin:12px 0}
+    .hand{display:flex;gap:8px;flex-wrap:wrap}.card{background:#eee0c5;color:#342719;border-radius:12px;padding:12px;min-width:105px;text-align:center;font-weight:700}
+    .card button{display:block;width:100%;margin:8px 0 0;padding:7px;font-size:13px}
+    #message{white-space:pre-wrap}
+    @media(max-width:480px){body{padding:14px 10px}.panel{padding:16px}.players{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>🎁 That's Not a Hat</h1>
+    <p>Uma brincadeira de memória, presentes e blefes — para até 4 jogadores.</p>
+  </header>
 
+  <section class="panel" id="setup">
+    <h2>Entrar no jogo</h2>
+    <label class="muted" for="nickname">Seu nome</label>
+    <input id="nickname" maxlength="18" placeholder="Como quer aparecer?">
+    <div class="row">
+      <button id="createBtn">Criar sala</button>
+      <div><input id="roomCode" maxlength="6" placeholder="Código da sala" style="text-transform:uppercase;margin:4px 0"><button class="secondary" id="joinBtn">Entrar na sala</button></div>
+    </div>
+    <div class="status" id="setupStatus">Configure as chaves do Supabase no final deste arquivo para ativar o jogo.</div>
+  </section>
+
+  <section class="panel hidden" id="lobby">
+    <div class="row" style="align-items:center"><div><h2>Sala <span id="roomLabel"></span></h2><p class="muted">Compartilhe o código com seus amigos.</p></div><button class="secondary" id="copyBtn">Copiar código</button></div>
+    <div class="players" id="players"></div>
+    <div class="status" id="lobbyStatus">Aguardando jogadores...</div>
+    <button id="startBtn" class="hidden">Começar partida</button>
+    <button class="secondary" id="leaveBtn">Sair da sala</button>
+  </section>
+
+  <section class="panel hidden" id="game">
+    <h2>Partida em andamento</h2>
+    <div class="status" id="turnStatus"></div>
+    <div id="pendingArea" class="hidden">
+      <p id="pendingText"></p><div class="gift" id="pendingGift">🎁</div>
+      <div class="back" id="pendingBack">↻<small>VERSO DA CARTA</small></div>
+      <button id="acceptBtn">Aceitar presente</button>
+      <button class="secondary" id="challengeBtn">Isso não é esse presente!</button>
+    </div>
+    <div id="myTurnArea" class="hidden">
+      <p>Escolha um presente da sua mão para passar ao próximo jogador. Diga o nome que quiser — pode blefar!</p>
+      <div class="hand" id="hand"></div>
+    </div>
+    <div class="status" id="gameMessage"></div>
+    <div class="players" id="scoreboard"></div>
+  </section>
+  <p class="muted">Protótipo para jogar com amigos. Não use o mesmo código de sala em partidas diferentes.</p>
+</main>
+<script>
+(() => {
+  // COLE AQUI os dados do Supabase. A Publishable/anon key pode ficar no navegador.
+  const SUPABASE_URL = "COLE_AQUI_SUA_PROJECT_URL";
+  const SUPABASE_KEY = "COLE_AQUI_SUA_PUBLISHABLE_KEY";
+  const gifts = [
+    ["🧦","Meias"],["🕯️","Vela"],["🪴","Planta"],["🧸","Ursinho"],
+    ["🎸","Violão"],["🧁","Cupcake"],["🪞","Espelho"],["🧢","Boné"],
+    ["⌚","Relógio"],["📚","Livros"],["🦆","Patinho"],["🎲","Dado"],
+    ["🧤","Luvas"],["🍍","Abacaxi"],["🪇","Chocalho"],["🧩","Quebra-cabeça"]
+  ];
+  const $ = id => document.getElementById(id);
+  let sb, user, room, me, isHost=false, players=[], state=null, hand=[], channel, busy=false;
+  const show = (id,on=true)=>$(id).classList.toggle("hidden",!on);
+  const say = (id,msg)=>$(id).textContent=msg;
+  const code = () => Math.random().toString(36).slice(2,8).toUpperCase();
+  const shuffle = a => [...a].sort(()=>Math.random()-.5);
+  const saveState = async next => {
+    const {error}=await sb.from("game_state").upsert({room_id:room.id,state:next,updated_at:new Date().toISOString()});
+    if(error) throw error; state=next; render();
+  };
+  const loadHand = async () => {
+    const {data,error}=await sb.from("private_hands").select("cards").eq("player_id",me.id).maybeSingle();
+    if(error) throw error; hand=data?.cards||[];
+  };
+  const saveHand = async cards => {
+    const {error}=await sb.from("private_hands").upsert({player_id:me.id,cards});
+    if(error) throw error; hand=cards;
+  };
+  const refresh = async () => {
+    const [p,s]=await Promise.all([
+      sb.from("players").select("id,user_id,player_name,seat").eq("room_id",room.id).order("seat"),
+      sb.from("game_state").select("state").eq("room_id",room.id).maybeSingle()
+    ]);
+    if(p.error) throw p.error; if(s.error) throw s.error;
+    players=p.data||[]; state=s.data?.state||{status:"waiting",mistakes:{}};
+    render();
+  };
+  const render = () => {
+    $("roomLabel").textContent=room?.code||"";
+    $("players").innerHTML=players.map(p=>`<div class="player">${p.seat+1}. ${escapeHtml(p.player_name)} ${p.user_id===room.host_id?"👑":""}</div>`).join("");
+    say("lobbyStatus",`${players.length}/4 jogadores na sala.`);
+    show("startBtn",isHost && players.length===4 && state?.status!=="playing");
+    show("lobby",state?.status!=="playing"); show("game",state?.status==="playing");
+    if(state?.status!=="playing") return;
+    const current=players[state.turn||0];
+    const pending=state.pending;
+    say("turnStatus",pending?`Um presente está sendo oferecido a ${players.find(p=>p.id===pending.to)?.player_name||"alguém"}.`:`Vez de ${current?.player_name||"..."}.`);
+    show("pendingArea",!!pending && pending.to===me.id);
+    show("myTurnArea",!pending && current?.id===me.id);
+    if(pending){
+      $("pendingText").textContent=`${players.find(p=>p.id===pending.from)?.player_name||"Um jogador"} diz que está passando: ${pending.claim}. Você acredita?`;
+      $("pendingGift").textContent=pending.emoji;
+      $("pendingBack").innerHTML=`${pending.direction==="left"?"←":"→"}<small>VERSO DA CARTA</small>`;
+    }
+    $("hand").innerHTML=hand.map((g,i)=>`<div class="card">${g.emoji}<br>${escapeHtml(g.name)}<div class="direction">Verso: ${g.direction==="left"?"← esquerda":"→ direita"}</div><button data-card="${i}">Passar</button></div>`).join("");
+    $("scoreboard").innerHTML=players.map(p=>`<div class="player">${escapeHtml(p.player_name)} — ${state.mistakes?.[p.id]||0} erro(s)</div>`).join("");
+    say("gameMessage",state.message||"");
+    $("hand").querySelectorAll("button").forEach(b=>b.onclick=()=>passCard(Number(b.dataset.card)));
+  };
+  const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const subscribe = () => {
+    if(channel) sb.removeChannel(channel);
+    channel=sb.channel("room-"+room.id)
+      .on("postgres_changes",{event:"*",schema:"public",table:"players",filter:`room_id=eq.${room.id}`},()=>refresh().catch(err=>say("gameMessage",err.message)))
+      .on("postgres_changes",{event:"*",schema:"public",table:"game_state",filter:`room_id=eq.${room.id}`},()=>refresh().catch(err=>say("gameMessage",err.message)))
+      .subscribe();
+  };
+  async function enterRoom(r,host){
+    room=r; isHost=host;
+    const {data:existing}=await sb.from("players").select("id").eq("room_id",room.id).eq("user_id",user.id).maybeSingle();
+    if(existing) me={id:existing.id};
+    else {
+      const {data:seatRows,error:seatErr}=await sb.from("players").select("seat").eq("room_id",room.id);
+      if(seatErr) throw seatErr;
+      if((seatRows||[]).length>=4) throw new Error("Essa sala já está cheia.");
+      const seat=[0,1,2,3].find(n=>!(seatRows||[]).some(x=>x.seat===n));
+      const {data,error}=await sb.from("players").insert({room_id:room.id,user_id:user.id,player_name:$("nickname").value.trim(),seat}).select("id").single();
+      if(error) throw error; me={id:data.id};
+      const starting=shuffle(gifts).slice(0,3).map(([emoji,name])=>({emoji,name,direction:Math.random()<0.5?"left":"right"}));
+      const {error:handErr}=await sb.from("private_hands").insert({player_id:me.id,cards:starting});
+      if(handErr) throw handErr;
+    }
+    await loadHand(); await refresh(); subscribe();
+    show("setup",false); show("lobby",true);
+  }
+  async function init(){
+    if(SUPABASE_URL.startsWith("COLE_")||SUPABASE_KEY.startsWith("COLE_")) throw new Error("Falta inserir a URL e a Publishable key do Supabase no código.");
+    sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+    const {data,error}=await sb.auth.signInAnonymously(); if(error) throw error; user=data.user;
+    $("setupStatus").textContent="Conectado. Crie uma sala ou entre com um código.";
+  }
+  const action=async fn=>{
+    if(busy)return; busy=true;
+    try{await fn()}catch(e){alert(e.message||String(e))}finally{busy=false}
+  };
+  $("createBtn").onclick=()=>action(async()=>{
+    const name=$("nickname").value.trim(); if(!name) throw new Error("Digite seu nome.");
+    const c=code();
+    const {data,error}=await sb.from("rooms").insert({code:c,host_id:user.id,status:"waiting"}).select("*").single();
+    if(error) throw error;
+    const {error:gsErr}=await sb.from("game_state").insert({room_id:data.id,state:{status:"waiting",turn:0,mistakes:{},pending:null}});
+    if(gsErr) throw gsErr;
+    await enterRoom(data,true);
+  });
+  $("joinBtn").onclick=()=>action(async()=>{
+    const name=$("nickname").value.trim(),c=$("roomCode").value.trim().toUpperCase();
+    if(!name||!c) throw new Error("Digite seu nome e o código da sala.");
+    const {data,error}=await sb.from("rooms").select("*").eq("code",c).maybeSingle();
+    if(error) throw error; if(!data) throw new Error("Sala não encontrada.");
+    await enterRoom(data,false);
+  });
+  $("startBtn").onclick=()=>action(async()=>{
+    if(players.length!==4) throw new Error("São necessários 4 jogadores.");
+    await saveState({...state,status:"playing",turn:0,mistakes:{},pending:null,message:"Partida iniciada! O primeiro jogador escolhe um presente."});
+  });
+  async function passCard(index){
+    await action(async()=>{
+      const current=players[state.turn||0]; if(current?.id!==me.id||state.pending) return;
+      const gift=hand[index];
+      if(!gift) return;
+      const direction=gift.direction||"right";
+      const step=direction==="left"?-1:1;
+      const next=players[(state.turn+step+players.length)%players.length];
+      const claim=prompt(`A carta aponta para ${direction==="left"?"a esquerda ←":"a direita →"}. Que presente você vai dizer que está passando?`,gift.name);
+      if(!claim || !claim.trim()) return;
+      await saveHand(hand.filter((_,i)=>i!==index));
+      await saveState({...state,pending:{from:me.id,to:next.id,emoji:gift.emoji,truth:gift.name,claim:claim.trim(),direction},message:`${players.find(p=>p.id===me.id).player_name} passou um presente para ${next.player_name}.`});
+    });
+  }
+  $("acceptBtn").onclick=()=>action(async()=>{
+    if(!state?.pending||state.pending.to!==me.id)return;
+    const p=state.pending; await saveHand([...hand,{emoji:p.emoji,name:p.truth,direction:p.direction||"right"}]);
+    const idx=players.findIndex(x=>x.id===me.id);
+    await saveState({...state,pending:null,turn:idx,message:`${players[idx].player_name} aceitou o presente. Agora é sua vez de passar um presente.`});
+  });
+  $("challengeBtn").onclick=()=>action(async()=>{
+    if(!state?.pending||state.pending.to!==me.id)return;
+    const p=state.pending; const mistakes={...(state.mistakes||{})};
+    const challengerWasRight=p.claim.trim().toLowerCase()!==p.truth.trim().toLowerCase();
+    const penalized=challengerWasRight?p.from:me.id;
+    mistakes[penalized]=(mistakes[penalized]||0)+1;
+    const from=players.find(x=>x.id===p.from);
+    const loser=players.find(x=>x.id===penalized);
+    await saveState({...state,pending:null,turn:players.findIndex(x=>x.id===p.from),mistakes,message:`O presente era ${p.truth}! ${challengerWasRight?"O blefe foi descoberto.":"O presente estava certo; o desafio falhou."} ${loser?.player_name||"O jogador"} recebeu um erro. ${from?.player_name||"Quem passou"} joga novamente.`});
+  });
+  $("copyBtn").onclick=()=>navigator.clipboard?.writeText(room.code).then(()=>say("lobbyStatus","Código copiado!")).catch(()=>{});
+  $("leaveBtn").onclick=()=>location.reload();
+  init().catch(e=>say("setupStatus",e.message||String(e)));
+})();
+</script>
+</body>
+</html>
