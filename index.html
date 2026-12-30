@@ -122,7 +122,7 @@
     show("myTurnArea",!pending && current?.id===me.id);
     if(pending){
       $("pendingText").textContent=`${players.find(p=>p.id===pending.from)?.player_name||"Um jogador"} diz que está passando: ${pending.claim}. Você acredita?`;
-      $("pendingGift").textContent=pending.emoji;
+      $("pendingGift").textContent="🎁";
       $("pendingBack").innerHTML=`${pending.direction==="left"?"←":"→"}<small>VERSO DA CARTA</small>`;
     }
     $("hand").innerHTML=hand.map((g,i)=>`<div class="card">${g.emoji}<br>${escapeHtml(g.name)}<div class="direction">Verso: ${g.direction==="left"?"← esquerda":"→ direita"}</div><button data-card="${i}">Passar</button></div>`).join("");
@@ -189,32 +189,25 @@
   async function passCard(index){
     await action(async()=>{
       const current=players[state.turn||0]; if(current?.id!==me.id||state.pending) return;
-      const gift=hand[index];
-      if(!gift) return;
+      const gift=hand[index]; if(!gift) return;
       const direction=gift.direction||"right";
-      const step=direction==="left"?-1:1;
-      const next=players[(state.turn+step+players.length)%players.length];
       const claim=prompt(`A carta aponta para ${direction==="left"?"a esquerda ←":"a direita →"}. Que presente você vai dizer que está passando?`,gift.name);
       if(!claim || !claim.trim()) return;
-      await saveHand(hand.filter((_,i)=>i!==index));
-      await saveState({...state,pending:{from:me.id,to:next.id,emoji:gift.emoji,truth:gift.name,claim:claim.trim(),direction},message:`${players.find(p=>p.id===me.id).player_name} passou um presente para ${next.player_name}.`});
+      const {error}=await sb.rpc("pass_secret_card",{p_room_id:room.id,p_card_index:index,p_claim:claim.trim()});
+      if(error) throw error;
+      await loadHand(); await refresh();
     });
   }
   $("acceptBtn").onclick=()=>action(async()=>{
-    if(!state?.pending||state.pending.to!==me.id)return;
-    const p=state.pending; await saveHand([...hand,{emoji:p.emoji,name:p.truth,direction:p.direction||"right"}]);
-    const idx=players.findIndex(x=>x.id===me.id);
-    await saveState({...state,pending:null,turn:idx,message:`${players[idx].player_name} aceitou o presente. Agora é sua vez de passar um presente.`});
+    const {error}=await sb.rpc("resolve_secret_card",{p_room_id:room.id,p_accept:true});
+    if(error) throw error;
+    await loadHand(); await refresh();
   });
   $("challengeBtn").onclick=()=>action(async()=>{
-    if(!state?.pending||state.pending.to!==me.id)return;
-    const p=state.pending; const mistakes={...(state.mistakes||{})};
-    const challengerWasRight=p.claim.trim().toLowerCase()!==p.truth.trim().toLowerCase();
-    const penalized=challengerWasRight?p.from:me.id;
-    mistakes[penalized]=(mistakes[penalized]||0)+1;
-    const from=players.find(x=>x.id===p.from);
-    const loser=players.find(x=>x.id===penalized);
-    await saveState({...state,pending:null,turn:players.findIndex(x=>x.id===p.from),mistakes,message:`O presente era ${p.truth}! ${challengerWasRight?"O blefe foi descoberto.":"O presente estava certo; o desafio falhou."} ${loser?.player_name||"O jogador"} recebeu um erro. ${from?.player_name||"Quem passou"} joga novamente.`});
+    const {data,error}=await sb.rpc("resolve_secret_card",{p_room_id:room.id,p_accept:false});
+    if(error) throw error;
+    await loadHand(); await refresh();
+    if(data?.revealed) say("gameMessage",`O presente era ${data.revealed}!`);
   });
   $("copyBtn").onclick=()=>navigator.clipboard?.writeText(room.code).then(()=>say("lobbyStatus","Código copiado!")).catch(()=>{});
   $("leaveBtn").onclick=()=>location.reload();
