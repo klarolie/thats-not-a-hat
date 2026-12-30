@@ -166,9 +166,6 @@ revoke all on function public.resolve_secret_card(uuid,boolean) from public, ano
 grant execute on function public.pass_secret_card(uuid,integer,text) to authenticated;
 grant execute on function public.resolve_secret_card(uuid,boolean) to authenticated;
 
--- Depois que o frontend estiver atualizado para usar as RPCs, remova as permissões
--- de escrita direta no estado compartilhado e nas mãos privadas:
-drop policy if exists "Create game state" on public.game_state;
-drop policy if exists "Update game state" on public.game_state;
-drop policy if exists "Create own hand" on public.private_hands;
-drop policy if exists "Update own hand" on public.private_hands;
+-- As políticas de escrita existentes são mantidas nesta etapa para não quebrar
+-- a criação de salas e mãos pelo frontend atual. O segredo da carta, porém,
+-- fica exclusivamente em pending_transfers e só é acessado pelas funções acima.
