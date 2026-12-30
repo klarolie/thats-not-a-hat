@@ -112,7 +112,7 @@
     $("roomLabel").textContent=room?.code||"";
     $("players").innerHTML=players.map(p=>`<div class="player">${p.seat+1}. ${escapeHtml(p.player_name)} ${p.user_id===room.host_id?"👑":""}</div>`).join("");
     say("lobbyStatus",`${players.length}/4 jogadores na sala.`);
-    show("startBtn",isHost && players.length===4 && state?.status!=="playing");
+    show("startBtn",isHost && players.length>=2 && state?.status!=="playing");
     show("lobby",state?.status!=="playing"); show("game",state?.status==="playing");
     if(state?.status!=="playing") return;
     const current=players[state.turn||0];
@@ -183,7 +183,7 @@
     await enterRoom(data,false);
   });
   $("startBtn").onclick=()=>action(async()=>{
-    if(players.length!==4) throw new Error("São necessários 4 jogadores.");
+    if(players.length<2) throw new Error("São necessários pelo menos 2 jogadores.");
     await saveState({...state,status:"playing",turn:0,mistakes:{},pending:null,message:"Partida iniciada! O primeiro jogador escolhe um presente."});
   });
   async function passCard(index){
