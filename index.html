@@ -122,7 +122,12 @@
     const pending=state.pending;
     say("turnStatus",pending?`Um presente está sendo oferecido a ${players.find(p=>p.id===pending.to)?.player_name||"alguém"}.`:`Vez de ${current?.player_name||"..."}.`);
     show("pendingArea",!!pending && pending.to===me.id);
-    show("myTurnArea",!pending && current?.id===me.id);\n    const hasDrawn=state.drawn?.player===me.id;\n    show("drawBtn",!hasDrawn && current?.id===me.id && !pending);\n    show("drawnArea",!!state.drawn);\n    if(state.drawn) $("drawnArea").innerHTML=`Carta comprada: <strong>${state.drawn.emoji} ${escapeHtml(state.drawn.name)}</strong><br>Vire a carta: direção <strong>${state.drawn.direction==="left"?"← esquerda":"→ direita"}</strong>`;\n    say("turnInstruction",hasDrawn?"Agora passe uma carta que você já tinha antes de comprar a nova. A carta recém-comprada fica com você.":"Compre uma carta para descobrir a direção e depois passar uma carta antiga.");
+    show("myTurnArea",!pending && current?.id===me.id);
+    const hasDrawn=state.drawn?.player===me.id;
+    show("drawBtn",!hasDrawn && current?.id===me.id && !pending);
+    show("drawnArea",!!state.drawn);
+    if(state.drawn) $("drawnArea").innerHTML=`Carta comprada: <strong>${state.drawn.emoji} ${escapeHtml(state.drawn.name)}</strong><br>Vire a carta: direção <strong>${state.drawn.direction==="left"?"← esquerda":"→ direita"}</strong>`;
+    say("turnInstruction",hasDrawn?"Agora passe uma carta que você já tinha antes de comprar a nova. A carta recém-comprada fica com você.":"Compre uma carta para descobrir a direção e depois passar uma carta antiga.");
     if(pending){
       $("pendingText").textContent=`${players.find(p=>p.id===pending.from)?.player_name||"Um jogador"} diz que está passando: ${pending.claim}. Você acredita?`;
       $("pendingGift").textContent="🎁";
