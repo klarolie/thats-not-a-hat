@@ -169,3 +169,67 @@ grant execute on function public.resolve_secret_card(uuid,boolean) to authentica
 -- As políticas de escrita existentes são mantidas nesta etapa para não quebrar
 -- a criação de salas e mãos pelo frontend atual. O segredo da carta, porém,
 -- fica exclusivamente em pending_transfers e só é acessado pelas funções acima.
+
+
+-- Baralho único por sala: evita que jogadores recebam presentes repetidos.
+create table if not exists public.room_decks (
+  room_id uuid primary key references public.rooms(id) on delete cascade,
+  cards jsonb not null,
+  next_index integer not null default 0
+);
+alter table public.room_decks enable row level security;
+revoke all on public.room_decks from anon, authenticated;
+
+create or replace function public.deal_initial_hand(p_room_id uuid, p_player_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_me uuid;
+  v_cards jsonb;
+  v_hand jsonb;
+  v_next integer;
+begin
+  select id into v_me from public.players
+   where id=p_player_id and room_id=p_room_id and user_id=auth.uid();
+  if v_me is null then raise exception 'Jogador inválido.'; end if;
+
+  if exists(select 1 from public.private_hands where player_id=v_me) then
+    raise exception 'Este jogador já recebeu cartas.';
+  end if;
+
+  insert into public.room_decks(room_id,cards,next_index)
+  values(p_room_id,(
+    select jsonb_agg(jsonb_build_object('emoji',g.emoji,'name',g.name) order by random())
+    from (values
+      ('🧦','Meias'),('🕯️','Vela'),('🪴','Planta'),('🧸','Ursinho'),
+      ('🎸','Violão'),('🧁','Cupcake'),('🪞','Espelho'),('🧢','Boné'),
+      ('⌚','Relógio'),('📚','Livros'),('🦆','Patinho'),('🎲','Dado'),
+      ('🧤','Luvas'),('🍍','Abacaxi'),('🪇','Chocalho'),('🧩','Quebra-cabeça')
+    ) as g(emoji,name)
+  ),0)
+  on conflict(room_id) do nothing;
+
+  select cards,next_index into v_cards,v_next
+    from public.room_decks where room_id=p_room_id for update;
+  if v_next+3 > jsonb_array_length(v_cards) then
+    raise exception 'Não há cartas suficientes no baralho.';
+  end if;
+
+  select jsonb_agg(
+    value || jsonb_build_object('direction',case when random()<0.5 then 'left' else 'right' end)
+    order by ord
+  ) into v_hand
+  from jsonb_array_elements(v_cards) with ordinality as x(value,ord)
+  where ord > v_next and ord <= v_next+3;
+
+  insert into public.private_hands(player_id,cards) values(v_me,v_hand);
+  update public.room_decks set next_index=v_next+3 where room_id=p_room_id;
+  return jsonb_build_object('ok',true,'count',jsonb_array_length(v_hand));
+end;
+$$;
+
+revoke all on function public.deal_initial_hand(uuid,uuid) from public, anon;
+grant execute on function public.deal_initial_hand(uuid,uuid) to authenticated;
