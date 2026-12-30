@@ -62,7 +62,9 @@
       <button class="secondary" id="challengeBtn">Isso não é esse presente!</button>
     </div>
     <div id="myTurnArea" class="hidden">
-      <p>Escolha um presente da sua mão para passar ao próximo jogador. Diga o nome que quiser — pode blefar!</p>
+      <p id="turnInstruction">Na sua vez, compre uma carta. Depois escolha uma carta antiga da sua mão para passar.</p>
+      <button id="drawBtn">Comprar nova carta</button>
+      <div id="drawnArea" class="drawn hidden"></div>
       <p id="handCount" class="muted">Cartas na mão: 0</p>
       <div class="hand" id="hand"></div>
     </div>
