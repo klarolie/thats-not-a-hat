@@ -1,0 +1,174 @@
+-- That's Not a Hat: proteção dos presentes secretos
+-- Execute no SQL Editor do Supabase depois de conferir que as tabelas existentes
+-- correspondem ao esquema descrito no projeto.
+
+create table if not exists public.pending_transfers (
+  room_id uuid primary key references public.rooms(id) on delete cascade,
+  from_player uuid not null references public.players(id) on delete cascade,
+  to_player uuid not null references public.players(id) on delete cascade,
+  card jsonb not null,
+  claim text not null,
+  direction text not null check (direction in ('left','right')),
+  created_at timestamptz not null default now()
+);
+
+alter table public.pending_transfers enable row level security;
+revoke all on public.pending_transfers from anon, authenticated;
+
+create or replace function public.pass_secret_card(
+  p_room_id uuid,
+  p_card_index integer,
+  p_claim text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_me uuid;
+  v_state jsonb;
+  v_cards jsonb;
+  v_card jsonb;
+  v_players uuid[];
+  v_seats integer[];
+  v_current integer;
+  v_step integer;
+  v_next uuid;
+  v_from uuid;
+  v_direction text;
+begin
+  select id into v_me from public.players
+   where room_id = p_room_id and user_id = auth.uid();
+  if v_me is null then raise exception 'Você não está nesta sala.'; end if;
+
+  select state into v_state from public.game_state
+   where room_id = p_room_id for update;
+  if v_state is null or v_state->>'status' <> 'playing' then
+    raise exception 'A partida não está em andamento.';
+  end if;
+  if v_state ? 'pending' and v_state->'pending' <> 'null'::jsonb then
+    raise exception 'Já existe um presente aguardando resposta.';
+  end if;
+
+  select array_agg(id order by seat), array_agg(seat order by seat)
+    into v_players, v_seats from public.players where room_id = p_room_id;
+  v_current := coalesce((v_state->>'turn')::integer,0);
+  if v_current < 0 or v_current >= array_length(v_players,1) or v_players[v_current+1] <> v_me then
+    raise exception 'Ainda não é sua vez.';
+  end if;
+
+  select cards into v_cards from public.private_hands where player_id = v_me for update;
+  if v_cards is null or p_card_index < 0 or p_card_index >= jsonb_array_length(v_cards) then
+    raise exception 'Carta não encontrada.';
+  end if;
+  v_card := v_cards->p_card_index;
+  v_direction := coalesce(v_card->>'direction','right');
+  if v_direction not in ('left','right') then raise exception 'Direção inválida.'; end if;
+  v_step := case when v_direction='left' then -1 else 1 end;
+  v_next := v_players[((v_current + v_step + array_length(v_players,1)) % array_length(v_players,1))+1];
+
+  if nullif(trim(p_claim),'') is null then raise exception 'Informe o presente anunciado.'; end if;
+  update public.private_hands
+     set cards = (select coalesce(jsonb_agg(value order by ord), '[]'::jsonb)
+                    from jsonb_array_elements(v_cards) with ordinality as x(value,ord)
+                   where ord <> p_card_index+1)
+   where player_id = v_me;
+
+  insert into public.pending_transfers(room_id,from_player,to_player,card,claim,direction)
+  values(p_room_id,v_me,v_next,v_card,trim(p_claim),v_direction)
+  on conflict(room_id) do update set from_player=excluded.from_player,
+    to_player=excluded.to_player, card=excluded.card, claim=excluded.claim,
+    direction=excluded.direction, created_at=now();
+
+  update public.game_state set state = jsonb_set(
+    jsonb_set(v_state,'{pending}',jsonb_build_object(
+      'from',v_me,'to',v_next,'claim',trim(p_claim),
+      'emoji',coalesce(v_card->>'emoji','🎁'),'direction',v_direction
+    )),
+    '{message}',to_jsonb('Um presente está sendo oferecido.'::text)
+  ), updated_at=now() where room_id=p_room_id;
+
+  return jsonb_build_object('ok',true,'to_player',v_next);
+end;
+$$;
+
+create or replace function public.resolve_secret_card(
+  p_room_id uuid,
+  p_accept boolean
+) returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_me uuid;
+  v_transfer public.pending_transfers%rowtype;
+  v_state jsonb;
+  v_cards jsonb;
+  v_mistakes jsonb;
+  v_wrong boolean;
+  v_penalized uuid;
+  v_truth text;
+  v_idx integer;
+  v_players uuid[];
+begin
+  select id into v_me from public.players
+   where room_id=p_room_id and user_id=auth.uid();
+  if v_me is null then raise exception 'Você não está nesta sala.'; end if;
+
+  select * into v_transfer from public.pending_transfers
+   where room_id=p_room_id for update;
+  if not found then raise exception 'Não há presente aguardando resposta.'; end if;
+  if v_transfer.to_player <> v_me then raise exception 'Este presente não foi oferecido a você.'; end if;
+
+  select state into v_state from public.game_state where room_id=p_room_id for update;
+  v_truth := coalesce(v_transfer.card->>'name','Presente');
+  v_mistakes := coalesce(v_state->'mistakes','{}'::jsonb);
+
+  if p_accept then
+    select cards into v_cards from public.private_hands where player_id=v_me for update;
+    if v_cards is null then raise exception 'Sua mão não foi encontrada.'; end if;
+    update public.private_hands set cards=v_cards || jsonb_build_array(v_transfer.card)
+      where player_id=v_me;
+    v_idx := (select seat from public.players where id=v_me);
+    update public.game_state set state=jsonb_set(
+      jsonb_set(jsonb_set(v_state,'{pending}','null'::jsonb),'{turn}',to_jsonb(v_idx)),
+      '{message}',to_jsonb('Presente aceito. Agora é sua vez.'::text)
+    ), updated_at=now() where room_id=p_room_id;
+  else
+    v_wrong := lower(trim(v_transfer.claim)) <> lower(trim(v_truth));
+    v_penalized := case when v_wrong then v_transfer.from_player else v_me end;
+    v_mistakes := jsonb_set(v_mistakes, array[v_penalized::text],
+      to_jsonb(coalesce((v_mistakes->>(v_penalized::text))::integer,0)+1), true);
+
+    -- Em um desafio, a carta volta para quem a ofereceu.
+    select cards into v_cards from public.private_hands where player_id=v_transfer.from_player for update;
+    update public.private_hands set cards=coalesce(v_cards,'[]'::jsonb) || jsonb_build_array(v_transfer.card)
+      where player_id=v_transfer.from_player;
+
+    select array_agg(id order by seat) into v_players from public.players where room_id=p_room_id;
+    v_idx := array_position(v_players,v_transfer.from_player)-1;
+    update public.game_state set state=jsonb_set(
+      jsonb_set(jsonb_set(jsonb_set(v_state,'{pending}','null'::jsonb),'{turn}',to_jsonb(v_idx)),
+        '{mistakes}',v_mistakes),
+      '{message}',to_jsonb(('O presente era '||v_truth||'. '||
+        case when v_wrong then 'O blefe foi descoberto.' else 'O desafio falhou.' end)::text)
+    ), updated_at=now() where room_id=p_room_id;
+  end if;
+
+  delete from public.pending_transfers where room_id=p_room_id;
+  return jsonb_build_object('ok',true,'revealed',case when p_accept then null else v_truth end);
+end;
+$$;
+
+revoke all on function public.pass_secret_card(uuid,integer,text) from public, anon;
+revoke all on function public.resolve_secret_card(uuid,boolean) from public, anon;
+grant execute on function public.pass_secret_card(uuid,integer,text) to authenticated;
+grant execute on function public.resolve_secret_card(uuid,boolean) to authenticated;
+
+-- Depois que o frontend estiver atualizado para usar as RPCs, remova as permissões
+-- de escrita direta no estado compartilhado e nas mãos privadas:
+drop policy if exists "Create game state" on public.game_state;
+drop policy if exists "Update game state" on public.game_state;
+drop policy if exists "Create own hand" on public.private_hands;
+drop policy if exists "Update own hand" on public.private_hands;
