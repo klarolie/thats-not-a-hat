@@ -63,6 +63,7 @@
     </div>
     <div id="myTurnArea" class="hidden">
       <p>Escolha um presente da sua mão para passar ao próximo jogador. Diga o nome que quiser — pode blefar!</p>
+      <p id="handCount" class="muted">Cartas na mão: 0</p>
       <div class="hand" id="hand"></div>
     </div>
     <div class="status" id="gameMessage"></div>
@@ -125,6 +126,7 @@
       $("pendingGift").textContent="🎁";
       $("pendingBack").innerHTML=`${pending.direction==="left"?"←":"→"}<small>VERSO DA CARTA</small>`;
     }
+    $("handCount").textContent=`Cartas na mão: ${hand.length}`;
     $("hand").innerHTML=hand.map((g,i)=>`<div class="card">${g.emoji}<br>${escapeHtml(g.name)}<div class="direction">Verso: ${g.direction==="left"?"← esquerda":"→ direita"}</div><button data-card="${i}">Passar</button></div>`).join("");
     $("scoreboard").innerHTML=players.map(p=>`<div class="player">${escapeHtml(p.player_name)} — ${state.mistakes?.[p.id]||0} erro(s)</div>`).join("");
     say("gameMessage",state.message||"");
@@ -149,8 +151,7 @@
       const seat=[0,1,2,3].find(n=>!(seatRows||[]).some(x=>x.seat===n));
       const {data,error}=await sb.from("players").insert({room_id:room.id,user_id:user.id,player_name:$("nickname").value.trim(),seat}).select("id").single();
       if(error) throw error; me={id:data.id};
-      const starting=shuffle(gifts).slice(0,3).map(([emoji,name])=>({emoji,name,direction:Math.random()<0.5?"left":"right"}));
-      const {error:handErr}=await sb.from("private_hands").insert({player_id:me.id,cards:starting});
+      const {error:handErr}=await sb.rpc("deal_initial_hand",{p_room_id:room.id,p_player_id:me.id});
       if(handErr) throw handErr;
     }
     await loadHand(); await refresh(); subscribe();
