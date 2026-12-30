@@ -282,7 +282,7 @@ begin
   v_card := (v_deck->v_next) || jsonb_build_object('direction',case when random()<0.5 then 'left' else 'right' end);
   update public.private_hands set cards=v_cards||jsonb_build_array(v_card) where player_id=v_me;
   update public.room_decks set next_index=v_next+1 where room_id=p_room_id;
-  update public.game_state set state=jsonb_set(jsonb_set(v_state,'{drawn}',jsonb_build_object('player',v_me,'emoji',v_card->>'emoji','name',v_card->>'name','direction',v_card->>'direction')),'{message}',to_jsonb('Carta comprada! Agora passe uma carta que já estava na sua mão.'::text)),updated_at=now() where room_id=p_room_id;
+  update public.game_state set state=jsonb_set(jsonb_set(jsonb_set(v_state,'{initial_cards}','null'::jsonb,true),'{drawn}',jsonb_build_object('player',v_me,'emoji',v_card->>'emoji','name',v_card->>'name','direction',v_card->>'direction')),'{message}',to_jsonb('Carta comprada! Agora passe uma carta que já estava na sua mão.'::text)),updated_at=now() where room_id=p_room_id;
   return jsonb_build_object('ok',true,'emoji',v_card->>'emoji','name',v_card->>'name','direction',v_card->>'direction');
 end $$;
 
@@ -378,3 +378,63 @@ begin
   update public.game_state set state=jsonb_build_object('status','playing','turn',0,'mistakes','{}'::jsonb,'pending',null,'drawn',null,'message','Nova partida! Todos receberam um presente novo.'),updated_at=now() where room_id=p_room_id;
 end $$;
 revoke all on function public.reset_room_game(uuid) from public,anon;
+
+
+-- Inicia a partida e publica temporariamente a primeira carta de cada jogador.
+create or replace function public.start_room_game(p_room_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path=public,pg_temp
+as $$
+declare
+  v_host uuid;
+  v_cards jsonb;
+  v_count integer;
+begin
+  select host_id into v_host from public.rooms where id=p_room_id;
+  if v_host is null or v_host<>auth.uid() then
+    raise exception 'Somente quem criou a sala pode iniciar a partida.';
+  end if;
+
+  select count(*) into v_count from public.players where room_id=p_room_id;
+  if v_count<2 then raise exception 'São necessários pelo menos 2 jogadores.'; end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'player_id',p.id,
+    'player_name',p.player_name,
+    'emoji',c.card->>'emoji',
+    'name',c.card->>'name'
+  ) order by p.seat),'[]'::jsonb)
+  into v_cards
+  from public.players p
+  join public.private_hands h on h.player_id=p.id
+  cross join lateral (
+    select value as card
+    from jsonb_array_elements(h.cards) with ordinality x(value,ord)
+    where ord=1
+  ) c
+  where p.room_id=p_room_id;
+
+  if jsonb_array_length(v_cards)<>v_count then
+    raise exception 'Nem todos os jogadores receberam a carta inicial. Peça para todos saírem e entrarem novamente na sala.';
+  end if;
+
+  update public.game_state
+  set state=jsonb_build_object(
+    'status','playing',
+    'turn',0,
+    'mistakes','{}'::jsonb,
+    'pending',null,
+    'drawn',null,
+    'initial_cards',v_cards,
+    'message','Partida iniciada! Observem as cartas iniciais.'
+  ),updated_at=now()
+  where room_id=p_room_id;
+
+  return jsonb_build_object('ok',true,'players',v_count);
+end;
+$$;
+
+revoke all on function public.start_room_game(uuid) from public,anon;
+grant execute on function public.start_room_game(uuid) to authenticated;
