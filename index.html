@@ -63,7 +63,7 @@
       <button class="secondary" id="challengeBtn">Isso não é esse presente!</button>
     </div>
     <div id="myTurnArea" class="hidden">
-      <p id="turnInstruction">Na sua vez, compre uma carta. Depois escolha uma carta antiga da sua mão para passar.</p>
+      <p id="turnInstruction">Na sua primeira jogada, compre uma carta. Depois, nas próximas vezes, passe a carta que já tinha.</p>
       <button id="drawBtn">Comprar nova carta</button>
       <div id="drawnArea" class="drawn hidden"></div>
       <p id="handCount" class="muted">Cartas na mão: 0</p>
@@ -128,17 +128,17 @@
     show("pendingArea",!!pending && pending.to===me.id);
     show("myTurnArea",!pending && current?.id===me.id);
     const hasDrawn=state.drawn?.player===me.id;
-    show("drawBtn",!hasDrawn && current?.id===me.id && !pending);
+    show("drawBtn",!hasDrawn && current?.id===me.id && !pending && hand.length===1);
     show("drawnArea",!!state.drawn);
-    if(state.drawn) $("drawnArea").innerHTML=`Carta comprada: <strong>${state.drawn.emoji} ${escapeHtml(state.drawn.name)}</strong><br>Vire a carta: direção <strong>${state.drawn.direction==="left"?"← esquerda":"→ direita"}</strong>`;
-    say("turnInstruction",hasDrawn?"Agora passe uma carta que você já tinha antes de comprar a nova. A carta recém-comprada fica com você.":"Compre uma carta para descobrir a direção e depois passar uma carta antiga.");
+    if(state.drawn) $("drawnArea").innerHTML=`Carta que indica a direção: <strong>${state.drawn.direction==="left"?"← esquerda":"→ direita"}</strong>`;
+    say("turnInstruction",hasDrawn?"Passe a carta que você já tinha antes de receber a última. A carta recebida fica com você para a próxima rodada.":"Você tem uma carta. Compre uma carta só para iniciar a primeira passagem.");
     if(pending){
       $("pendingText").textContent=`${players.find(p=>p.id===pending.from)?.player_name||"Um jogador"} diz que está passando: ${pending.claim}. Você acredita?`;
       $("pendingGift").textContent="🎁";
       $("pendingBack").innerHTML=`${pending.direction==="left"?"←":"→"}<small>VERSO DA CARTA</small>`;
     }
     $("handCount").textContent=`Cartas na mão: ${hand.length}`;
-    $("hand").innerHTML=hand.map((g,i)=>`<div class="card">${g.emoji}<br>${escapeHtml(g.name)}${i===hand.length-1 && hasDrawn?"<div class=muted>Comprada nesta vez — não pode passar</div>":hasDrawn?`<button data-card="${i}">Passar esta carta</button>`:"<div class=muted>Na sua mão</div>"}</div>`).join("");
+    $("hand").innerHTML=hand.map((g,i)=>`<div class="card">${g.emoji}<br>${escapeHtml(g.name)}${i===hand.length-1 && hasDrawn?"<div class=muted>Recebida — fica com você nesta rodada</div>":hasDrawn?`<button data-card="${i}">Passar esta carta</button>`:"<div class=muted>Na sua mão</div>"}</div>`).join("");
     $("scoreboard").innerHTML=players.map(p=>`<div class="player">${escapeHtml(p.player_name)} — ${state.mistakes?.[p.id]||0} erro(s)</div>`).join("");
     say("gameMessage",state.message||"");
     $("hand").querySelectorAll("button").forEach(b=>b.onclick=()=>passCard(Number(b.dataset.card)));
